@@ -139,6 +139,13 @@ public class MainActivity extends Activity {
         return list;
     }
 
+    /** Archived questions that still exist in the bank (ignores removed topics). */
+    private int archivedCount() {
+        int n = 0;
+        for (String id : archive.usedIds()) if (byId.containsKey(id)) n++;
+        return n;
+    }
+
     private String playerName(int p) {
         String n = names[p] == null ? "" : names[p].trim();
         return n.isEmpty() ? "שחקן " + (p + 1) : n;
@@ -230,7 +237,7 @@ public class MainActivity extends Activity {
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        TextView arch = ghostButton("ארכיון (" + archive.size() + ")", TEXT);
+        TextView arch = ghostButton("ארכיון (" + archivedCount() + ")", TEXT);
         arch.setOnClickListener(v -> showArchive());
         TextView reset = ghostButton("איפוס הכול", BAD);
         reset.setOnClickListener(v -> confirmReset());
@@ -801,7 +808,7 @@ public class MainActivity extends Activity {
         back.setOnClickListener(v -> showHome());
         top.addView(back, new LinearLayout.LayoutParams(dp(100), ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(top, matchWrap(0, dp(8), 0, dp(4)));
-        col.addView(text(archive.size() + " שאלות שכבר נשאלו ולא יחזרו", 14, MUTED, medium), matchWrap(0, 0, 0, dp(16)));
+        col.addView(text(archivedCount() + " שאלות שכבר נשאלו ולא יחזרו", 14, MUTED, medium), matchWrap(0, 0, 0, dp(16)));
 
         List<String> ids = archive.newestFirst();
         if (ids.isEmpty()) {
@@ -842,7 +849,7 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("איפוס הכול")
-                .setMessage("כל " + archive.size() + " השאלות שנשאלו עד כה יחזרו להיות פעילות ויוכלו להישאל שוב.\nכדי לאשר, הקלידו את קוד האיפוס:")
+                .setMessage("כל " + archivedCount() + " השאלות שנשאלו עד כה יחזרו להיות פעילות ויוכלו להישאל שוב.\nכדי לאשר, הקלידו את קוד האיפוס:")
                 .setView(box)
                 .setPositiveButton("אפס", (d, w) -> {
                     if (RESET_CODE.equals(code.getText().toString().trim())) {
