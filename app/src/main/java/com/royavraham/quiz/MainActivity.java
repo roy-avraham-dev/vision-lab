@@ -1,0 +1,801 @@
+package com.royavraham.quiz;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+public class MainActivity extends Activity {
+
+    private static final int MAX_PLAYERS = 5;
+    private static final int MAX_QUESTIONS = 30;
+    private static final String RESET_CODE = "67";
+
+    // "Quiz-show night" palette
+    private static final int BG = Color.parseColor("#13112B");
+    private static final int SURFACE = Color.parseColor("#1E1B3F");
+    private static final int SURFACE_2 = Color.parseColor("#2A2654");
+    private static final int STROKE = Color.parseColor("#3A3570");
+    private static final int TEXT = Color.parseColor("#F4F2FF");
+    private static final int MUTED = Color.parseColor("#A7A2D6");
+    private static final int GOLD = Color.parseColor("#FFC24B");
+    private static final int INK = Color.parseColor("#1A1530");
+    private static final int GOOD = Color.parseColor("#3DDC97");
+    private static final int BAD = Color.parseColor("#FF5C7A");
+    private static final int[] SLOT_COLORS = {
+            Color.parseColor("#8B7CFF"), Color.parseColor("#2EC4B6"),
+            Color.parseColor("#FF8A5B"), Color.parseColor("#FFC24B")
+    };
+    private static final int[] PLAYER_COLORS = {
+            Color.parseColor("#8B7CFF"), Color.parseColor("#FF8A5B"), Color.parseColor("#3DDC97"),
+            Color.parseColor("#FF6FB5"), Color.parseColor("#4FC3F7")
+    };
+    private static final String[] SLOT_LETTERS = {"א", "ב", "ג", "ד"};
+
+    private enum Screen { HOME, GAME, RESULTS, ARCHIVE }
+
+    private final Random rnd = new Random();
+    private List<Question> bank = new ArrayList<>();
+    private final Map<String, Question> byId = new HashMap<>();
+    private Archive archive;
+    private Typeface black;
+    private Typeface medium;
+
+    private Screen screen = Screen.HOME;
+    private int playerCount = 2;
+    private int questionCount = 10;
+    private final String[] names = new String[MAX_PLAYERS];
+
+    private GameSession game;
+    private int qIndex;
+    private int pIndex;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        black = Typeface.create("sans-serif-black", Typeface.NORMAL);
+        medium = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+        for (int i = 0; i < MAX_PLAYERS; i++) names[i] = "";
+        archive = new Archive(this);
+        try {
+            bank = loadBank();
+        } catch (Exception e) {
+            bank = new ArrayList<>();
+        }
+        for (Question q : bank) byId.put(q.id, q);
+        showHome();
+    }
+
+    // ---------------------------------------------------------------- data
+
+    private List<Question> loadBank() throws Exception {
+        InputStream in = getAssets().open("questions.json");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        in.close();
+        JSONArray arr = new JSONArray(new String(out.toByteArray(), StandardCharsets.UTF_8));
+        List<Question> list = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.getJSONObject(i);
+            JSONArray a = o.getJSONArray("a");
+            String[] answers = new String[4];
+            for (int k = 0; k < 4; k++) answers[k] = a.getString(k);
+            list.add(new Question(o.getString("id"), o.getString("c"), o.getString("q"), answers));
+        }
+        return list;
+    }
+
+    private String playerName(int p) {
+        String n = names[p] == null ? "" : names[p].trim();
+        return n.isEmpty() ? "שחקן " + (p + 1) : n;
+    }
+
+    // ---------------------------------------------------------------- home
+
+    private void showHome() {
+        screen = Screen.HOME;
+        LinearLayout col = column();
+
+        // logo: tilted gold tile with a question mark
+        TextView logo = new TextView(this);
+        logo.setText("?");
+        logo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 46);
+        logo.setTypeface(black);
+        logo.setTextColor(INK);
+        logo.setGravity(Gravity.CENTER);
+        logo.setBackground(rounded(GOLD, 22, 0, 0));
+        logo.setRotation(-8f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(84), dp(84));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.setMargins(0, dp(18), 0, dp(14));
+        col.addView(logo, lp);
+
+        TextView title = text("חידון", 42, TEXT, black);
+        title.setGravity(Gravity.CENTER);
+        title.setLetterSpacing(0.02f);
+        col.addView(title, matchWrap(0, 0, 0, 0));
+        TextView sub = text("ידע כללי", 20, GOLD, medium);
+        sub.setGravity(Gravity.CENTER);
+        col.addView(sub, matchWrap(0, dp(-6), 0, dp(10)));
+
+        int unused = QuestionPicker.countUnused(bank, archive.usedIds());
+        TextView pill = text(unused + " שאלות חדשות מחכות לכם", 13, MUTED, medium);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(14), dp(6), dp(14), dp(6));
+        pill.setBackground(rounded(SURFACE, 20, STROKE, 1));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pl.gravity = Gravity.CENTER_HORIZONTAL;
+        pl.setMargins(0, 0, 0, dp(22));
+        col.addView(pill, pl);
+
+        // players card
+        LinearLayout playersCard = card();
+        final LinearLayout namesBox = new LinearLayout(this);
+        namesBox.setOrientation(LinearLayout.VERTICAL);
+        final TextView playersValue = text(String.valueOf(playerCount), 28, TEXT, black);
+        playersCard.addView(headerRow("מי משחקים?", stepper(playersValue, () -> {
+            if (playerCount > 1) { playerCount--; playersValue.setText(String.valueOf(playerCount)); fillNames(namesBox); }
+        }, () -> {
+            if (playerCount < MAX_PLAYERS) { playerCount++; playersValue.setText(String.valueOf(playerCount)); fillNames(namesBox); }
+        })));
+        fillNames(namesBox);
+        playersCard.addView(namesBox, matchWrap(0, dp(8), 0, 0));
+        col.addView(playersCard, matchWrap(0, 0, 0, dp(14)));
+
+        // questions card
+        LinearLayout qCard = card();
+        final TextView qValue = text(String.valueOf(questionCount), 28, GOLD, black);
+        qCard.addView(headerRow("כמה שאלות?", qValue));
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(MAX_QUESTIONS - 1);
+        seek.setProgress(questionCount - 1);
+        seek.setProgressTintList(ColorStateList.valueOf(GOLD));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(STROKE));
+        seek.setThumbTintList(ColorStateList.valueOf(GOLD));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
+                questionCount = progress + 1;
+                qValue.setText(String.valueOf(questionCount));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        qCard.addView(seek, matchWrap(0, dp(12), 0, dp(4)));
+        LinearLayout scale = new LinearLayout(this);
+        scale.addView(text("1", 12, MUTED, medium), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        scale.addView(text("30", 12, MUTED, medium));
+        qCard.addView(scale);
+        col.addView(qCard, matchWrap(0, 0, 0, dp(22)));
+
+        TextView start = primaryButton("יאללה, מתחילים");
+        start.setOnClickListener(v -> tryStart());
+        col.addView(start, matchWrap(0, 0, 0, dp(12)));
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        TextView arch = ghostButton("ארכיון (" + archive.size() + ")", TEXT);
+        arch.setOnClickListener(v -> showArchive());
+        TextView reset = ghostButton("איפוס הכול", BAD);
+        reset.setOnClickListener(v -> confirmReset());
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        half2.setMargins(dp(10), 0, 0, 0);
+        row.addView(arch, half);
+        row.addView(reset, half2);
+        col.addView(row, matchWrap(0, 0, 0, dp(8)));
+
+        setContentView(scroll(col));
+    }
+
+    private void fillNames(LinearLayout box) {
+        box.removeAllViews();
+        for (int i = 0; i < playerCount; i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(4), dp(10), dp(4));
+            row.setBackground(rounded(SURFACE_2, 14, 0, 0));
+
+            row.addView(avatar(String.valueOf(i + 1), PLAYER_COLORS[i], 32, 15),
+                    new LinearLayout.LayoutParams(dp(32), dp(32)));
+
+            EditText et = new EditText(this);
+            et.setHint("שם שחקן " + (i + 1));
+            et.setHintTextColor(MUTED);
+            et.setText(names[i]);
+            et.setSingleLine(true);
+            et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+            et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            et.setTextColor(TEXT);
+            et.setTypeface(medium);
+            et.setBackground(null);
+            et.setTextDirection(View.TEXT_DIRECTION_RTL);
+            et.setPadding(dp(12), dp(10), dp(8), dp(10));
+            et.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void afterTextChanged(Editable s) { names[idx] = s.toString(); }
+            });
+            row.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(row, matchWrap(0, dp(8), 0, 0));
+        }
+    }
+
+    private void tryStart() {
+        int unused = QuestionPicker.countUnused(bank, archive.usedIds());
+        if (unused == 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle("המאגר נגמר")
+                    .setMessage("כל השאלות במאגר כבר נשאלו ונמצאות בארכיון. אפשר לאפס הכול עם קוד האיפוס.")
+                    .setPositiveButton("איפוס הכול", (d, w) -> confirmReset())
+                    .setNegativeButton("ביטול", null)
+                    .show();
+            return;
+        }
+        if (unused < questionCount) {
+            final int available = unused;
+            new AlertDialog.Builder(this)
+                    .setTitle("אין מספיק שאלות חדשות")
+                    .setMessage("נותרו רק " + available + " שאלות שעוד לא נשאלו. לשחק איתן?")
+                    .setPositiveButton("שחקו עם " + available, (d, w) -> startGame(available))
+                    .setNegativeButton("ביטול", null)
+                    .show();
+            return;
+        }
+        startGame(questionCount);
+    }
+
+    private void startGame(int count) {
+        String[] players = new String[playerCount];
+        for (int i = 0; i < playerCount; i++) players[i] = playerName(i);
+        List<Question> picked = QuestionPicker.pick(bank, archive.usedIds(), count, rnd);
+        game = new GameSession(players, picked, rnd);
+        qIndex = 0;
+        pIndex = 0;
+        showQuestion();
+    }
+
+    // ---------------------------------------------------------------- game
+
+    private void showQuestion() {
+        screen = Screen.GAME;
+        final Question q = game.questions.get(qIndex);
+        archive.add(q.id); // once shown, a question is archived for good
+        int total = game.questions.size();
+
+        LinearLayout col = column();
+
+        // top bar: counter + category
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView counter = text((qIndex + 1) + " / " + total, 15, TEXT, black);
+        counter.setTextDirection(View.TEXT_DIRECTION_LTR);
+        top.addView(counter, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView cat = text(q.category, 13, GOLD, medium);
+        cat.setPadding(dp(12), dp(5), dp(12), dp(5));
+        cat.setBackground(rounded(SURFACE, 20, GOLD, 1));
+        top.addView(cat);
+        col.addView(top, matchWrap(0, dp(4), 0, dp(10)));
+
+        // segmented progress
+        LinearLayout segs = new LinearLayout(this);
+        segs.setOrientation(LinearLayout.HORIZONTAL);
+        int gap = total > 15 ? dp(2) : dp(4);
+        for (int i = 0; i < total; i++) {
+            View s = new View(this);
+            int c = i < qIndex ? GOLD : (i == qIndex ? TEXT : STROKE);
+            s.setBackground(rounded(c, 3, 0, 0));
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, dp(6), 1f);
+            if (i > 0) sl.setMargins(gap, 0, 0, 0);
+            segs.addView(s, sl);
+        }
+        col.addView(segs, matchWrap(0, 0, 0, dp(18)));
+
+        // whose turn
+        if (game.players.length > 1) {
+            LinearLayout turn = new LinearLayout(this);
+            turn.setOrientation(LinearLayout.HORIZONTAL);
+            turn.setGravity(Gravity.CENTER_VERTICAL);
+            turn.setPadding(dp(10), dp(8), dp(14), dp(8));
+            int pc = PLAYER_COLORS[pIndex];
+            turn.setBackground(rounded(SURFACE, 18, pc, 2));
+            turn.addView(avatar(initial(game.players[pIndex]), pc, 40, 18), new LinearLayout.LayoutParams(dp(40), dp(40)));
+            LinearLayout tt = new LinearLayout(this);
+            tt.setOrientation(LinearLayout.VERTICAL);
+            tt.setPadding(dp(12), 0, 0, 0);
+            tt.addView(text("התור של", 12, MUTED, medium));
+            tt.addView(text(game.players[pIndex], 19, pc, black));
+            turn.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            col.addView(turn, matchWrap(0, 0, 0, dp(14)));
+        }
+
+        // question
+        LinearLayout qCard = new LinearLayout(this);
+        qCard.setOrientation(LinearLayout.VERTICAL);
+        qCard.setPadding(dp(20), dp(26), dp(20), dp(26));
+        qCard.setBackground(rounded(SURFACE, 22, STROKE, 1));
+        TextView qt = text(q.text, 23, TEXT, black);
+        qt.setLineSpacing(0, 1.2f);
+        qCard.addView(qt);
+        col.addView(qCard, matchWrap(0, 0, 0, dp(18)));
+
+        // answers
+        for (int s = 0; s < 4; s++) {
+            final int slot = s;
+            View tile = answerTile(SLOT_LETTERS[s], game.answerText(qIndex, s), SLOT_COLORS[s]);
+            tile.setOnClickListener(v -> answer(slot));
+            col.addView(tile, matchWrap(0, 0, 0, dp(10)));
+        }
+
+        setContentView(scroll(col));
+    }
+
+    private View answerTile(String letter, String answer, int color) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(12), dp(12), dp(14), dp(12));
+        tile.setMinimumHeight(dp(60));
+        tile.setClickable(true);
+        tile.setBackground(ripple(SURFACE_2, color, 18));
+
+        TextView badge = text(letter, 17, INK, black);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(rounded(color, 12, 0, 0));
+        tile.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+        TextView t = text(answer, 17, TEXT, medium);
+        t.setPadding(dp(14), 0, 0, 0);
+        tile.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return tile;
+    }
+
+    private void answer(int slot) {
+        game.choice[pIndex][qIndex] = slot;
+        pIndex++;
+        if (pIndex >= game.players.length) {
+            pIndex = 0;
+            qIndex++;
+        }
+        if (qIndex >= game.questions.size()) {
+            showResults();
+        } else {
+            showQuestion();
+        }
+    }
+
+    // ---------------------------------------------------------------- results
+
+    private void showResults() {
+        screen = Screen.RESULTS;
+        LinearLayout col = column();
+        int n = game.questions.size();
+
+        TextView over = text("סוף הסבב", 14, MUTED, medium);
+        over.setGravity(Gravity.CENTER);
+        col.addView(over, matchWrap(0, dp(10), 0, dp(2)));
+
+        String headline;
+        List<Integer> w = game.winners();
+        if (game.players.length == 1) {
+            headline = scoreWord(game.score(0), n);
+        } else if (game.bestScore() == 0) {
+            headline = "אף אחד לא צבר נקודות";
+        } else if (w.size() == 1) {
+            headline = game.players[w.get(0)] + " ניצח!";
+        } else {
+            StringBuilder sb = new StringBuilder("תיקו בין ");
+            for (int i = 0; i < w.size(); i++) {
+                if (i > 0) sb.append(i == w.size() - 1 ? " ו" : ", ");
+                sb.append(game.players[w.get(i)]);
+            }
+            headline = sb.toString();
+        }
+        TextView head = text(headline, 30, GOLD, black);
+        head.setGravity(Gravity.CENTER);
+        col.addView(head, matchWrap(0, 0, 0, dp(20)));
+
+        List<Integer> order = new ArrayList<>();
+        for (int p = 0; p < game.players.length; p++) order.add(p);
+        order.sort((a, b) -> game.score(b) - game.score(a));
+
+        if (game.players.length == 1) {
+            col.addView(bigScore(game.score(0), n), matchWrap(0, 0, 0, dp(20)));
+        } else {
+            col.addView(podium(order), matchWrap(0, 0, 0, dp(14)));
+            for (int i = 3; i < order.size(); i++) {
+                int p = order.get(i);
+                LinearLayout r = new LinearLayout(this);
+                r.setOrientation(LinearLayout.HORIZONTAL);
+                r.setGravity(Gravity.CENTER_VERTICAL);
+                r.setPadding(dp(12), dp(10), dp(14), dp(10));
+                r.setBackground(rounded(SURFACE, 14, 0, 0));
+                r.addView(text(String.valueOf(i + 1), 15, MUTED, black), new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT));
+                r.addView(avatar(initial(game.players[p]), PLAYER_COLORS[p], 30, 14), new LinearLayout.LayoutParams(dp(30), dp(30)));
+                TextView nm = text(game.players[p], 16, TEXT, medium);
+                nm.setPadding(dp(10), 0, 0, 0);
+                r.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                r.addView(text(game.score(p) + " נק'", 16, TEXT, black));
+                col.addView(r, matchWrap(0, 0, 0, dp(8)));
+            }
+        }
+
+        TextView again = primaryButton("משחק חדש");
+        again.setOnClickListener(v -> showHome());
+        col.addView(again, matchWrap(0, dp(10), 0, dp(26)));
+
+        col.addView(text("התשובות הנכונות", 20, TEXT, black), matchWrap(0, 0, 0, dp(12)));
+
+        for (int q = 0; q < n; q++) {
+            Question qq = game.questions.get(q);
+            LinearLayout c = card();
+            LinearLayout hdr = new LinearLayout(this);
+            hdr.setOrientation(LinearLayout.HORIZONTAL);
+            TextView num = text(String.valueOf(q + 1), 13, INK, black);
+            num.setGravity(Gravity.CENTER);
+            num.setBackground(rounded(GOLD, 8, 0, 0));
+            hdr.addView(num, new LinearLayout.LayoutParams(dp(26), dp(26)));
+            TextView qtext = text(qq.text, 15, TEXT, medium);
+            qtext.setPadding(dp(10), 0, 0, 0);
+            hdr.addView(qtext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            c.addView(hdr);
+
+            TextView correct = text("✓  " + qq.correctAnswer(), 15, GOOD, black);
+            correct.setPadding(dp(12), dp(8), dp(12), dp(8));
+            correct.setBackground(rounded(Color.argb(38, 61, 220, 151), 10, 0, 0));
+            c.addView(correct, matchWrap(0, dp(10), 0, dp(6)));
+
+            for (int p = 0; p < game.players.length; p++) {
+                int ch = game.choice[p][q];
+                boolean ok = game.isCorrect(p, q);
+                String ans = ch < 0 ? "—" : game.answerText(q, ch);
+                String who = game.players.length > 1 ? game.players[p] : "התשובה שלך";
+                LinearLayout pr = new LinearLayout(this);
+                pr.setOrientation(LinearLayout.HORIZONTAL);
+                pr.setGravity(Gravity.CENTER_VERTICAL);
+                View dot = new View(this);
+                GradientDrawable dd = new GradientDrawable();
+                dd.setShape(GradientDrawable.OVAL);
+                dd.setColor(game.players.length > 1 ? PLAYER_COLORS[p] : MUTED);
+                dot.setBackground(dd);
+                LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(8), dp(8));
+                dl.setMargins(dp(2), 0, dp(8), 0);
+                pr.addView(dot, dl);
+                pr.addView(text(who + ": " + ans, 13, MUTED, medium), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                pr.addView(text(ok ? "✓" : "✗", 15, ok ? GOOD : BAD, black));
+                c.addView(pr, matchWrap(0, dp(3), 0, dp(3)));
+            }
+            col.addView(c, matchWrap(0, 0, 0, dp(10)));
+        }
+
+        TextView again2 = primaryButton("משחק חדש");
+        again2.setOnClickListener(v -> showHome());
+        col.addView(again2, matchWrap(0, dp(8), 0, dp(10)));
+
+        setContentView(scroll(col));
+    }
+
+    private String scoreWord(int score, int n) {
+        double r = n == 0 ? 0 : (double) score / n;
+        if (r == 1.0) return "מושלם!";
+        if (r >= 0.8) return "מצוין!";
+        if (r >= 0.5) return "יפה מאוד!";
+        return "בפעם הבאה זה יילך!";
+    }
+
+    private View bigScore(int score, int n) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(20), dp(26), dp(20), dp(26));
+        box.setBackground(rounded(SURFACE, 22, GOLD, 2));
+        TextView big = text(score + "/" + n, 54, TEXT, black);
+        big.setTextDirection(View.TEXT_DIRECTION_LTR);
+        big.setGravity(Gravity.CENTER);
+        box.addView(big);
+        TextView l = text("תשובות נכונות", 14, MUTED, medium);
+        l.setGravity(Gravity.CENTER);
+        box.addView(l);
+        return box;
+    }
+
+    /** Podium for the top three: second, first, third (first in the middle, tallest). */
+    private View podium(List<Integer> order) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.BOTTOM);
+        int[] rankOrder = order.size() >= 3 ? new int[]{1, 0, 2} : (order.size() == 2 ? new int[]{1, 0} : new int[]{0});
+        int[] heights = {118, 84, 60};
+        for (int rank : rankOrder) {
+            int p = order.get(rank);
+            int pc = PLAYER_COLORS[p];
+            LinearLayout colm = new LinearLayout(this);
+            colm.setOrientation(LinearLayout.VERTICAL);
+            colm.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(rank == 0 ? 56 : 46), dp(rank == 0 ? 56 : 46));
+            al.gravity = Gravity.CENTER_HORIZONTAL;
+            colm.addView(avatar(initial(game.players[p]), pc, rank == 0 ? 56 : 46, rank == 0 ? 24 : 20), al);
+            TextView nm = text(game.players[p], 14, TEXT, black);
+            nm.setGravity(Gravity.CENTER);
+            nm.setSingleLine(true);
+            colm.addView(nm, matchWrap(0, dp(6), 0, 0));
+            TextView sc = text(game.score(p) + " נק'", 13, MUTED, medium);
+            sc.setGravity(Gravity.CENTER);
+            colm.addView(sc, matchWrap(0, 0, 0, dp(6)));
+
+            TextView block = text(String.valueOf(rank + 1), rank == 0 ? 34 : 26, INK, black);
+            block.setGravity(Gravity.CENTER);
+            GradientDrawable bd = new GradientDrawable();
+            bd.setColor(rank == 0 ? GOLD : pc);
+            float r = dp(14);
+            bd.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+            block.setBackground(bd);
+            colm.addView(block, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heights[rank])));
+
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cl.setMargins(dp(4), 0, dp(4), 0);
+            row.addView(colm, cl);
+        }
+        return row;
+    }
+
+    // ---------------------------------------------------------------- archive
+
+    private void showArchive() {
+        screen = Screen.ARCHIVE;
+        LinearLayout col = column();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(text("הארכיון", 30, TEXT, black), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView back = ghostButton("חזרה", TEXT);
+        back.setOnClickListener(v -> showHome());
+        top.addView(back, new LinearLayout.LayoutParams(dp(100), ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(top, matchWrap(0, dp(8), 0, dp(4)));
+        col.addView(text(archive.size() + " שאלות שכבר נשאלו ולא יחזרו", 14, MUTED, medium), matchWrap(0, 0, 0, dp(16)));
+
+        List<String> ids = archive.newestFirst();
+        if (ids.isEmpty()) {
+            TextView empty = text("עוד לא נשאלו שאלות. כל שאלה שתוצג במשחק תגיע לכאן.", 16, MUTED, medium);
+            empty.setGravity(Gravity.CENTER);
+            col.addView(empty, matchWrap(0, dp(40), 0, dp(40)));
+        }
+        int shownCount = 0;
+        for (String id : ids) {
+            Question q = byId.get(id);
+            if (q == null) continue;
+            LinearLayout c = card();
+            c.addView(text(q.category, 12, GOLD, medium));
+            c.addView(text(q.text, 15, TEXT, medium), matchWrap(0, dp(4), 0, dp(6)));
+            c.addView(text("✓  " + q.correctAnswer(), 14, GOOD, black));
+            col.addView(c, matchWrap(0, 0, 0, dp(8)));
+            if (++shownCount >= 300) break; // keep the screen light
+        }
+
+        if (!ids.isEmpty()) {
+            TextView reset = ghostButton("איפוס הכול", BAD);
+            reset.setOnClickListener(v -> confirmReset());
+            col.addView(reset, matchWrap(0, dp(8), 0, dp(10)));
+        }
+        setContentView(scroll(col));
+    }
+
+    /** Full reset of the archive, protected by a code so it isn't done casually. */
+    private void confirmReset() {
+        final EditText code = new EditText(this);
+        code.setHint("קוד איפוס");
+        code.setSingleLine(true);
+        code.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setGravity(Gravity.CENTER);
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(24), dp(8), dp(24), 0);
+        box.addView(code, matchWrap(0, 0, 0, 0));
+
+        new AlertDialog.Builder(this)
+                .setTitle("איפוס הכול")
+                .setMessage("כל " + archive.size() + " השאלות שנשאלו עד כה יחזרו להיות פעילות ויוכלו להישאל שוב.\nכדי לאשר, הקלידו את קוד האיפוס:")
+                .setView(box)
+                .setPositiveButton("אפס", (d, w) -> {
+                    if (RESET_CODE.equals(code.getText().toString().trim())) {
+                        archive.clear();
+                        Toast.makeText(this, "האיפוס בוצע – כל השאלות פעילות שוב", Toast.LENGTH_LONG).show();
+                        showHome();
+                    } else {
+                        Toast.makeText(this, "קוד שגוי – האיפוס לא בוצע", Toast.LENGTH_LONG).show();
+                    }
+                })
+                .setNegativeButton("ביטול", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- back
+
+    @Override
+    public void onBackPressed() {
+        switch (screen) {
+            case GAME:
+                new AlertDialog.Builder(this)
+                        .setTitle("לצאת מהמשחק?")
+                        .setMessage("השאלות שכבר הוצגו יישארו בארכיון.")
+                        .setPositiveButton("יציאה", (d, w) -> showHome())
+                        .setNegativeButton("המשך לשחק", null)
+                        .show();
+                break;
+            case RESULTS:
+            case ARCHIVE:
+                showHome();
+                break;
+            default:
+                super.onBackPressed();
+        }
+    }
+
+    // ---------------------------------------------------------------- ui helpers
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private String initial(String name) {
+        String n = name.trim();
+        if (n.isEmpty()) return "?";
+        return n.substring(0, Character.charCount(n.codePointAt(0)));
+    }
+
+    private LinearLayout column() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        col.setPadding(dp(18), dp(16), dp(18), dp(28));
+        return col;
+    }
+
+    private ScrollView scroll(View content) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(BG);
+        sv.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        sv.setFillViewport(true);
+        sv.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        c.setBackground(rounded(SURFACE, 20, STROKE, 1));
+        return c;
+    }
+
+    private LinearLayout headerRow(String label, View right) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.addView(text(label, 18, TEXT, black), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.addView(right);
+        return r;
+    }
+
+    private TextView text(String s, int sp, int color, Typeface tf) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        t.setTypeface(tf);
+        return t;
+    }
+
+    private TextView primaryButton(String label) {
+        TextView b = text(label, 19, INK, black);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(16), dp(17), dp(16), dp(17));
+        b.setClickable(true);
+        b.setBackground(ripple(GOLD, 0, 18));
+        return b;
+    }
+
+    private TextView ghostButton(String label, int color) {
+        TextView b = text(label, 15, color, medium);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(12), dp(13), dp(12), dp(13));
+        b.setClickable(true);
+        b.setBackground(ripple(SURFACE, STROKE, 16));
+        return b;
+    }
+
+    private TextView avatar(String letter, int color, int sizeDp, int sp) {
+        TextView a = text(letter, sp, INK, black);
+        a.setGravity(Gravity.CENTER);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        a.setBackground(d);
+        a.setMinimumWidth(dp(sizeDp));
+        a.setMinimumHeight(dp(sizeDp));
+        return a;
+    }
+
+    private View stepper(TextView value, Runnable minus, Runnable plus) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView p = roundIcon("+");
+        TextView m = roundIcon("−");
+        p.setOnClickListener(v -> plus.run());
+        m.setOnClickListener(v -> minus.run());
+        value.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(40), dp(40));
+        // In RTL the first child sits on the right.
+        row.addView(p, bl);
+        row.addView(value, new LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(m, bl);
+        return row;
+    }
+
+    private TextView roundIcon(String s) {
+        TextView t = text(s, 22, TEXT, black);
+        t.setGravity(Gravity.CENTER);
+        t.setClickable(true);
+        t.setBackground(ripple(SURFACE_2, STROKE, 20));
+        return t;
+    }
+
+    private GradientDrawable rounded(int color, int radiusDp, int strokeColor, int strokeDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), strokeColor);
+        return d;
+    }
+
+    private Drawable ripple(int color, int strokeColor, int radiusDp) {
+        GradientDrawable content = rounded(color, radiusDp, strokeColor, strokeColor == 0 ? 0 : 2);
+        return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, null);
+    }
+
+    private LinearLayout.LayoutParams matchWrap(int l, int t, int r, int b) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(l, t, r, b);
+        return lp;
+    }
+}
