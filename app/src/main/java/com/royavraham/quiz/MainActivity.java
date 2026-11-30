@@ -82,6 +82,7 @@ public class MainActivity extends Activity {
     private GameSession game;
     private int qIndex;
     private int pIndex;
+    private int viewIndex;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -290,19 +291,25 @@ public class MainActivity extends Activity {
         game = new GameSession(players, picked, rnd);
         qIndex = 0;
         pIndex = 0;
+        viewIndex = 0;
         if (game.players.length > 1) showHandoff(); else showQuestion();
     }
 
     // ---------------------------------------------------------------- game
+    //
+    // Round-robin: every player answers the current question (qIndex) and passes the device on.
+    // During their turn a player may browse back to any question already reached (<= qIndex)
+    // and change their own earlier answers; nobody can jump ahead of the current question.
 
-    /** Pass-the-device screen shown before each player's turn so nobody sees the others' answers. */
+    /** Pass-the-device screen shown before each turn so nobody sees the others' answers. */
     private void showHandoff() {
+        handler.removeCallbacksAndMessages(null);
         screen = Screen.GAME;
         LinearLayout col = column();
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         int pc = PLAYER_COLORS[pIndex];
 
-        TextView step = text("שחקן " + (pIndex + 1) + " מתוך " + game.players.length, 14, MUTED, medium);
+        TextView step = text("שאלה " + (qIndex + 1) + " מתוך " + game.questions.size(), 14, MUTED, medium);
         step.setGravity(Gravity.CENTER);
         col.addView(step, matchWrap(0, dp(70), 0, dp(24)));
 
@@ -317,24 +324,29 @@ public class MainActivity extends Activity {
         nm.setGravity(Gravity.CENTER);
         col.addView(nm, matchWrap(0, 0, 0, dp(14)));
 
-        TextView hint = text(game.questions.size() + " שאלות מחכות לך. אפשר לדפדף ביניהן ולשנות תשובות עד שלוחצים \"סיימתי\".\nכל השאר – לא להציץ!", 14, MUTED, medium);
+        String hintText = qIndex == 0
+                ? "כל שחקן עונה על שאלה אחת ומעביר הלאה. בתור שלך אפשר גם לחזור לשאלות קודמות ולשנות תשובות.\nכל השאר – לא להציץ!"
+                : "כל השאר – לא להציץ!";
+        TextView hint = text(hintText, 14, MUTED, medium);
         hint.setGravity(Gravity.CENTER);
         hint.setLineSpacing(0, 1.25f);
         col.addView(hint, matchWrap(dp(10), 0, dp(10), dp(36)));
 
         TextView ready = primaryButton("אני מוכן/ה");
-        ready.setOnClickListener(v -> { qIndex = 0; showQuestion(); });
+        ready.setOnClickListener(v -> { viewIndex = qIndex; showQuestion(); });
         col.addView(ready, matchWrap(0, 0, 0, 0));
         setContentView(scroll(col));
     }
 
     private void showQuestion() {
         screen = Screen.GAME;
-        final Question q = game.questions.get(qIndex);
+        final Question q = game.questions.get(viewIndex);
         archive.add(q.id); // once shown, a question is archived for good
         final int total = game.questions.size();
         final int pc = PLAYER_COLORS[pIndex];
-        final int chosen = game.choice[pIndex][qIndex];
+        final int chosen = game.choice[pIndex][viewIndex];
+        final boolean multi = game.players.length > 1;
+        final boolean reviewing = viewIndex < qIndex;
 
         LinearLayout col = column();
 
@@ -342,7 +354,7 @@ public class MainActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        if (game.players.length > 1) {
+        if (multi) {
             top.addView(avatar(initial(game.players[pIndex]), pc, 30, 14), new LinearLayout.LayoutParams(dp(30), dp(30)));
             TextView who = text(game.players[pIndex], 16, pc, black);
             who.setPaddingRelative(dp(8), 0, dp(8), 0);
@@ -357,36 +369,41 @@ public class MainActivity extends Activity {
         top.addView(cat);
         col.addView(top, matchWrap(0, dp(4), 0, dp(12)));
 
-        // navigator: one dot per question, tap to jump
-        col.addView(navigator(total), matchWrap(0, 0, 0, dp(16)));
+        col.addView(navigator(total), matchWrap(0, 0, 0, dp(14)));
+
+        if (reviewing) {
+            TextView note = text("את/ה בשאלה קודמת – אפשר לשנות את התשובה שלך", 13, GOLD, medium);
+            note.setGravity(Gravity.CENTER);
+            note.setPadding(dp(10), dp(7), dp(10), dp(7));
+            note.setBackground(rounded(Color.argb(30, 255, 194, 75), 12, 0, 0));
+            col.addView(note, matchWrap(0, 0, 0, dp(12)));
+        }
 
         // question
         LinearLayout qCard = new LinearLayout(this);
         qCard.setOrientation(LinearLayout.VERTICAL);
         qCard.setPadding(dp(20), dp(18), dp(20), dp(24));
         qCard.setBackground(rounded(SURFACE, 22, STROKE, 1));
-        TextView counter = text("שאלה " + (qIndex + 1) + " מתוך " + total, 13, MUTED, medium);
-        qCard.addView(counter, matchWrap(0, 0, 0, dp(8)));
+        qCard.addView(text("שאלה " + (viewIndex + 1) + " מתוך " + total, 13, MUTED, medium), matchWrap(0, 0, 0, dp(8)));
         TextView qt = text(q.text, 23, TEXT, black);
         qt.setLineSpacing(0, 1.2f);
         qCard.addView(qt);
         col.addView(qCard, matchWrap(0, 0, 0, dp(16)));
 
-        // answers
         for (int s = 0; s < 4; s++) {
             final int slot = s;
-            View tile = answerTile(SLOT_LETTERS[s], game.answerText(qIndex, s), SLOT_COLORS[s], chosen == s);
+            View tile = answerTile(SLOT_LETTERS[s], game.answerText(viewIndex, s), SLOT_COLORS[s], chosen == s);
             tile.setOnClickListener(v -> select(slot));
             col.addView(tile, matchWrap(0, 0, 0, dp(10)));
         }
 
-        // prev / next
+        // prev / next (next only up to the current question)
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        TextView prev = ghostButton("→  הקודמת", qIndex > 0 ? TEXT : STROKE);
-        TextView next = ghostButton("הבאה  ←", qIndex < total - 1 ? TEXT : STROKE);
-        prev.setOnClickListener(v -> { if (qIndex > 0) { qIndex--; showQuestion(); } });
-        next.setOnClickListener(v -> { if (qIndex < total - 1) { qIndex++; showQuestion(); } });
+        TextView prev = ghostButton("→  הקודמת", viewIndex > 0 ? TEXT : STROKE);
+        TextView next = ghostButton("הבאה  ←", viewIndex < qIndex ? TEXT : STROKE);
+        prev.setOnClickListener(v -> { if (viewIndex > 0) { viewIndex--; showQuestion(); } });
+        next.setOnClickListener(v -> { if (viewIndex < qIndex) { viewIndex++; showQuestion(); } });
         LinearLayout.LayoutParams h1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams h2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         h2.setMarginStart(dp(10));
@@ -394,15 +411,30 @@ public class MainActivity extends Activity {
         nav.addView(next, h2);
         col.addView(nav, matchWrap(0, dp(6), 0, dp(12)));
 
-        int left = unansweredCount();
-        TextView done = primaryButton(left == 0 ? "סיימתי" : "סיימתי (" + left + " בלי תשובה)");
-        done.setOnClickListener(v -> finishTurn());
+        // pass on / finish
+        boolean currentAnswered = game.choice[pIndex][qIndex] >= 0;
+        TextView done;
+        if (!currentAnswered) {
+            done = ghostButton(reviewing ? "חזרה לשאלה " + (qIndex + 1) + " כדי להמשיך" : "בחרו תשובה כדי להמשיך", MUTED);
+            done.setOnClickListener(v -> { if (viewIndex != qIndex) { viewIndex = qIndex; showQuestion(); } });
+        } else {
+            done = primaryButton(passLabel());
+            done.setOnClickListener(v -> endTurn());
+        }
         col.addView(done, matchWrap(0, 0, 0, 0));
 
         setContentView(scroll(col));
     }
 
-    /** Rows of numbered dots: gold = answered, outlined white = current, dim = not yet answered. */
+    private String passLabel() {
+        boolean lastPlayer = pIndex == game.players.length - 1;
+        boolean lastQuestion = qIndex == game.questions.size() - 1;
+        if (lastPlayer && lastQuestion) return "לתוצאות";
+        if (game.players.length == 1) return "לשאלה הבאה";
+        return "העבירו ל" + game.players[(pIndex + 1) % game.players.length];
+    }
+
+    /** Numbered dots: gold = answered by this player, outlined = shown now, dim = not reached yet. */
     private View navigator(int total) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -415,14 +447,19 @@ public class MainActivity extends Activity {
                 cl.setMargins(dp(2), dp(2), dp(2), dp(2));
                 if (i >= total) { row.addView(new View(this), cl); continue; }
                 final int idx = i;
+                boolean reachable = i <= qIndex;
                 boolean answered = game.choice[pIndex][i] >= 0;
-                boolean current = i == qIndex;
-                TextView d = text(String.valueOf(i + 1), 12, answered ? INK : (current ? TEXT : MUTED), black);
+                boolean current = i == viewIndex;
+                int fg = answered ? INK : (current ? TEXT : (reachable ? MUTED : STROKE));
+                TextView d = text(String.valueOf(i + 1), 12, fg, black);
                 d.setGravity(Gravity.CENTER);
                 d.setTextDirection(View.TEXT_DIRECTION_LTR);
-                d.setClickable(true);
-                d.setBackground(rounded(answered ? GOLD : SURFACE, 9, current ? TEXT : STROKE, current ? 2 : 1));
-                d.setOnClickListener(v -> { qIndex = idx; showQuestion(); });
+                int bg = answered ? GOLD : (reachable ? SURFACE : BG);
+                d.setBackground(rounded(bg, 9, current ? TEXT : STROKE, current ? 2 : 1));
+                if (reachable) {
+                    d.setClickable(true);
+                    d.setOnClickListener(v -> { viewIndex = idx; showQuestion(); });
+                }
                 row.addView(d, cl);
             }
             box.addView(row);
@@ -443,8 +480,7 @@ public class MainActivity extends Activity {
         TextView badge = text(selected ? "✓" : letter, 17, INK, black);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(rounded(color, 12, 0, 0));
-        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(38), dp(38));
-        tile.addView(badge, bl);
+        tile.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
 
         TextView t = text(answer, 17, TEXT, selected ? black : medium);
         LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -454,49 +490,30 @@ public class MainActivity extends Activity {
     }
 
     private void select(int slot) {
-        game.choice[pIndex][qIndex] = slot;
-        final int answeredIndex = qIndex;
+        game.choice[pIndex][viewIndex] = slot;
         showQuestion();
-        // jump forward after a short beat so the choice is visible; skipped if the player already moved
-        if (qIndex < game.questions.size() - 1) {
+        // a single player moves on automatically after answering the current question
+        if (game.players.length == 1 && viewIndex == qIndex && qIndex < game.questions.size() - 1) {
+            final int answered = qIndex;
             handler.postDelayed(() -> {
-                if (screen == Screen.GAME && game != null && qIndex == answeredIndex) {
-                    qIndex++;
-                    showQuestion();
-                }
+                if (screen == Screen.GAME && game != null && qIndex == answered && viewIndex == answered) endTurn();
             }, 280);
         }
     }
 
-    private int unansweredCount() {
-        int n = 0;
-        for (int q = 0; q < game.questions.size(); q++) if (game.choice[pIndex][q] < 0) n++;
-        return n;
-    }
-
-    private void finishTurn() {
-        int left = unansweredCount();
-        if (left > 0) {
-            new AlertDialog.Builder(this)
-                    .setTitle("לסיים?")
-                    .setMessage("נשארו " + left + " שאלות בלי תשובה. שאלה בלי תשובה לא מזכה בנקודה.")
-                    .setPositiveButton("לסיים בכל זאת", (d, w) -> nextPlayer())
-                    .setNegativeButton("לחזור לשאלות", null)
-                    .show();
-        } else {
-            nextPlayer();
-        }
-    }
-
-    private void nextPlayer() {
+    private void endTurn() {
         handler.removeCallbacksAndMessages(null);
         pIndex++;
-        qIndex = 0;
         if (pIndex >= game.players.length) {
-            showResults();
-        } else {
-            showHandoff();
+            pIndex = 0;
+            qIndex++;
         }
+        if (qIndex >= game.questions.size()) {
+            showResults();
+            return;
+        }
+        viewIndex = qIndex;
+        if (game.players.length > 1) showHandoff(); else showQuestion();
     }
 
     // ---------------------------------------------------------------- results
