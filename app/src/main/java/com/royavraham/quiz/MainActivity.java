@@ -9,6 +9,8 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -76,6 +78,7 @@ public class MainActivity extends Activity {
     private int questionCount = 10;
     private final String[] names = new String[MAX_PLAYERS];
 
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private GameSession game;
     private int qIndex;
     private int pIndex;
@@ -125,6 +128,7 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- home
 
     private void showHome() {
+        handler.removeCallbacksAndMessages(null);
         screen = Screen.HOME;
         LinearLayout col = column();
 
@@ -212,7 +216,7 @@ public class MainActivity extends Activity {
         reset.setOnClickListener(v -> confirmReset());
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        half2.setMargins(dp(10), 0, 0, 0);
+        half2.setMarginStart(dp(10));
         row.addView(arch, half);
         row.addView(reset, half2);
         col.addView(row, matchWrap(0, 0, 0, dp(8)));
@@ -227,7 +231,7 @@ public class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10), dp(4), dp(10), dp(4));
+            row.setPaddingRelative(dp(10), dp(4), dp(10), dp(4));
             row.setBackground(rounded(SURFACE_2, 14, 0, 0));
 
             row.addView(avatar(String.valueOf(i + 1), PLAYER_COLORS[i], 32, 15),
@@ -244,7 +248,7 @@ public class MainActivity extends Activity {
             et.setTypeface(medium);
             et.setBackground(null);
             et.setTextDirection(View.TEXT_DIRECTION_RTL);
-            et.setPadding(dp(12), dp(10), dp(8), dp(10));
+            et.setPaddingRelative(dp(12), dp(10), dp(8), dp(10));
             et.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
                 @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -286,116 +290,212 @@ public class MainActivity extends Activity {
         game = new GameSession(players, picked, rnd);
         qIndex = 0;
         pIndex = 0;
-        showQuestion();
+        if (game.players.length > 1) showHandoff(); else showQuestion();
     }
 
     // ---------------------------------------------------------------- game
+
+    /** Pass-the-device screen shown before each player's turn so nobody sees the others' answers. */
+    private void showHandoff() {
+        screen = Screen.GAME;
+        LinearLayout col = column();
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        int pc = PLAYER_COLORS[pIndex];
+
+        TextView step = text("שחקן " + (pIndex + 1) + " מתוך " + game.players.length, 14, MUTED, medium);
+        step.setGravity(Gravity.CENTER);
+        col.addView(step, matchWrap(0, dp(70), 0, dp(24)));
+
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(110), dp(110));
+        al.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(avatar(initial(game.players[pIndex]), pc, 110, 48), al);
+
+        TextView pass = text("העבירו את המכשיר אל", 16, MUTED, medium);
+        pass.setGravity(Gravity.CENTER);
+        col.addView(pass, matchWrap(0, dp(24), 0, dp(2)));
+        TextView nm = text(game.players[pIndex], 34, pc, black);
+        nm.setGravity(Gravity.CENTER);
+        col.addView(nm, matchWrap(0, 0, 0, dp(14)));
+
+        TextView hint = text(game.questions.size() + " שאלות מחכות לך. אפשר לדפדף ביניהן ולשנות תשובות עד שלוחצים \"סיימתי\".\nכל השאר – לא להציץ!", 14, MUTED, medium);
+        hint.setGravity(Gravity.CENTER);
+        hint.setLineSpacing(0, 1.25f);
+        col.addView(hint, matchWrap(dp(10), 0, dp(10), dp(36)));
+
+        TextView ready = primaryButton("אני מוכן/ה");
+        ready.setOnClickListener(v -> { qIndex = 0; showQuestion(); });
+        col.addView(ready, matchWrap(0, 0, 0, 0));
+        setContentView(scroll(col));
+    }
 
     private void showQuestion() {
         screen = Screen.GAME;
         final Question q = game.questions.get(qIndex);
         archive.add(q.id); // once shown, a question is archived for good
-        int total = game.questions.size();
+        final int total = game.questions.size();
+        final int pc = PLAYER_COLORS[pIndex];
+        final int chosen = game.choice[pIndex][qIndex];
 
         LinearLayout col = column();
 
-        // top bar: counter + category
+        // top bar: player + category
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView counter = text((qIndex + 1) + " / " + total, 15, TEXT, black);
-        counter.setTextDirection(View.TEXT_DIRECTION_LTR);
-        top.addView(counter, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (game.players.length > 1) {
+            top.addView(avatar(initial(game.players[pIndex]), pc, 30, 14), new LinearLayout.LayoutParams(dp(30), dp(30)));
+            TextView who = text(game.players[pIndex], 16, pc, black);
+            who.setPaddingRelative(dp(8), 0, dp(8), 0);
+            who.setSingleLine(true);
+            top.addView(who, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
         TextView cat = text(q.category, 13, GOLD, medium);
         cat.setPadding(dp(12), dp(5), dp(12), dp(5));
         cat.setBackground(rounded(SURFACE, 20, GOLD, 1));
         top.addView(cat);
-        col.addView(top, matchWrap(0, dp(4), 0, dp(10)));
+        col.addView(top, matchWrap(0, dp(4), 0, dp(12)));
 
-        // segmented progress
-        LinearLayout segs = new LinearLayout(this);
-        segs.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = total > 15 ? dp(2) : dp(4);
-        for (int i = 0; i < total; i++) {
-            View s = new View(this);
-            int c = i < qIndex ? GOLD : (i == qIndex ? TEXT : STROKE);
-            s.setBackground(rounded(c, 3, 0, 0));
-            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, dp(6), 1f);
-            if (i > 0) sl.setMargins(gap, 0, 0, 0);
-            segs.addView(s, sl);
-        }
-        col.addView(segs, matchWrap(0, 0, 0, dp(18)));
-
-        // whose turn
-        if (game.players.length > 1) {
-            LinearLayout turn = new LinearLayout(this);
-            turn.setOrientation(LinearLayout.HORIZONTAL);
-            turn.setGravity(Gravity.CENTER_VERTICAL);
-            turn.setPadding(dp(10), dp(8), dp(14), dp(8));
-            int pc = PLAYER_COLORS[pIndex];
-            turn.setBackground(rounded(SURFACE, 18, pc, 2));
-            turn.addView(avatar(initial(game.players[pIndex]), pc, 40, 18), new LinearLayout.LayoutParams(dp(40), dp(40)));
-            LinearLayout tt = new LinearLayout(this);
-            tt.setOrientation(LinearLayout.VERTICAL);
-            tt.setPadding(dp(12), 0, 0, 0);
-            tt.addView(text("התור של", 12, MUTED, medium));
-            tt.addView(text(game.players[pIndex], 19, pc, black));
-            turn.addView(tt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            col.addView(turn, matchWrap(0, 0, 0, dp(14)));
-        }
+        // navigator: one dot per question, tap to jump
+        col.addView(navigator(total), matchWrap(0, 0, 0, dp(16)));
 
         // question
         LinearLayout qCard = new LinearLayout(this);
         qCard.setOrientation(LinearLayout.VERTICAL);
-        qCard.setPadding(dp(20), dp(26), dp(20), dp(26));
+        qCard.setPadding(dp(20), dp(18), dp(20), dp(24));
         qCard.setBackground(rounded(SURFACE, 22, STROKE, 1));
+        TextView counter = text("שאלה " + (qIndex + 1) + " מתוך " + total, 13, MUTED, medium);
+        qCard.addView(counter, matchWrap(0, 0, 0, dp(8)));
         TextView qt = text(q.text, 23, TEXT, black);
         qt.setLineSpacing(0, 1.2f);
         qCard.addView(qt);
-        col.addView(qCard, matchWrap(0, 0, 0, dp(18)));
+        col.addView(qCard, matchWrap(0, 0, 0, dp(16)));
 
         // answers
         for (int s = 0; s < 4; s++) {
             final int slot = s;
-            View tile = answerTile(SLOT_LETTERS[s], game.answerText(qIndex, s), SLOT_COLORS[s]);
-            tile.setOnClickListener(v -> answer(slot));
+            View tile = answerTile(SLOT_LETTERS[s], game.answerText(qIndex, s), SLOT_COLORS[s], chosen == s);
+            tile.setOnClickListener(v -> select(slot));
             col.addView(tile, matchWrap(0, 0, 0, dp(10)));
         }
+
+        // prev / next
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        TextView prev = ghostButton("→  הקודמת", qIndex > 0 ? TEXT : STROKE);
+        TextView next = ghostButton("הבאה  ←", qIndex < total - 1 ? TEXT : STROKE);
+        prev.setOnClickListener(v -> { if (qIndex > 0) { qIndex--; showQuestion(); } });
+        next.setOnClickListener(v -> { if (qIndex < total - 1) { qIndex++; showQuestion(); } });
+        LinearLayout.LayoutParams h1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams h2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        h2.setMarginStart(dp(10));
+        nav.addView(prev, h1);
+        nav.addView(next, h2);
+        col.addView(nav, matchWrap(0, dp(6), 0, dp(12)));
+
+        int left = unansweredCount();
+        TextView done = primaryButton(left == 0 ? "סיימתי" : "סיימתי (" + left + " בלי תשובה)");
+        done.setOnClickListener(v -> finishTurn());
+        col.addView(done, matchWrap(0, 0, 0, 0));
 
         setContentView(scroll(col));
     }
 
-    private View answerTile(String letter, String answer, int color) {
+    /** Rows of numbered dots: gold = answered, outlined white = current, dim = not yet answered. */
+    private View navigator(int total) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int perRow = 10;
+        for (int start = 0; start < total; start += perRow) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int i = start; i < start + perRow; i++) {
+                LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, dp(28), 1f);
+                cl.setMargins(dp(2), dp(2), dp(2), dp(2));
+                if (i >= total) { row.addView(new View(this), cl); continue; }
+                final int idx = i;
+                boolean answered = game.choice[pIndex][i] >= 0;
+                boolean current = i == qIndex;
+                TextView d = text(String.valueOf(i + 1), 12, answered ? INK : (current ? TEXT : MUTED), black);
+                d.setGravity(Gravity.CENTER);
+                d.setTextDirection(View.TEXT_DIRECTION_LTR);
+                d.setClickable(true);
+                d.setBackground(rounded(answered ? GOLD : SURFACE, 9, current ? TEXT : STROKE, current ? 2 : 1));
+                d.setOnClickListener(v -> { qIndex = idx; showQuestion(); });
+                row.addView(d, cl);
+            }
+            box.addView(row);
+        }
+        return box;
+    }
+
+    private View answerTile(String letter, String answer, int color, boolean selected) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.HORIZONTAL);
         tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setPadding(dp(12), dp(12), dp(14), dp(12));
+        tile.setPaddingRelative(dp(12), dp(12), dp(14), dp(12));
         tile.setMinimumHeight(dp(60));
         tile.setClickable(true);
-        tile.setBackground(ripple(SURFACE_2, color, 18));
+        int bg = selected ? Color.argb(70, Color.red(color), Color.green(color), Color.blue(color)) : SURFACE_2;
+        tile.setBackground(ripple(bg, color, 18, selected ? 3 : 2));
 
-        TextView badge = text(letter, 17, INK, black);
+        TextView badge = text(selected ? "✓" : letter, 17, INK, black);
         badge.setGravity(Gravity.CENTER);
         badge.setBackground(rounded(color, 12, 0, 0));
-        tile.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(dp(38), dp(38));
+        tile.addView(badge, bl);
 
-        TextView t = text(answer, 17, TEXT, medium);
-        t.setPadding(dp(14), 0, 0, 0);
-        tile.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = text(answer, 17, TEXT, selected ? black : medium);
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tl.setMarginStart(dp(14));
+        tile.addView(t, tl);
         return tile;
     }
 
-    private void answer(int slot) {
+    private void select(int slot) {
         game.choice[pIndex][qIndex] = slot;
-        pIndex++;
-        if (pIndex >= game.players.length) {
-            pIndex = 0;
-            qIndex++;
+        final int answeredIndex = qIndex;
+        showQuestion();
+        // jump forward after a short beat so the choice is visible; skipped if the player already moved
+        if (qIndex < game.questions.size() - 1) {
+            handler.postDelayed(() -> {
+                if (screen == Screen.GAME && game != null && qIndex == answeredIndex) {
+                    qIndex++;
+                    showQuestion();
+                }
+            }, 280);
         }
-        if (qIndex >= game.questions.size()) {
+    }
+
+    private int unansweredCount() {
+        int n = 0;
+        for (int q = 0; q < game.questions.size(); q++) if (game.choice[pIndex][q] < 0) n++;
+        return n;
+    }
+
+    private void finishTurn() {
+        int left = unansweredCount();
+        if (left > 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle("לסיים?")
+                    .setMessage("נשארו " + left + " שאלות בלי תשובה. שאלה בלי תשובה לא מזכה בנקודה.")
+                    .setPositiveButton("לסיים בכל זאת", (d, w) -> nextPlayer())
+                    .setNegativeButton("לחזור לשאלות", null)
+                    .show();
+        } else {
+            nextPlayer();
+        }
+    }
+
+    private void nextPlayer() {
+        handler.removeCallbacksAndMessages(null);
+        pIndex++;
+        qIndex = 0;
+        if (pIndex >= game.players.length) {
             showResults();
         } else {
-            showQuestion();
+            showHandoff();
         }
     }
 
@@ -445,10 +545,10 @@ public class MainActivity extends Activity {
                 r.setGravity(Gravity.CENTER_VERTICAL);
                 r.setPadding(dp(12), dp(10), dp(14), dp(10));
                 r.setBackground(rounded(SURFACE, 14, 0, 0));
-                r.addView(text(String.valueOf(i + 1), 15, MUTED, black), new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT));
+                r.addView(text(String.valueOf(place(p)), 15, MUTED, black), new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT));
                 r.addView(avatar(initial(game.players[p]), PLAYER_COLORS[p], 30, 14), new LinearLayout.LayoutParams(dp(30), dp(30)));
                 TextView nm = text(game.players[p], 16, TEXT, medium);
-                nm.setPadding(dp(10), 0, 0, 0);
+                nm.setPaddingRelative(dp(10), 0, 0, 0);
                 r.addView(nm, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 r.addView(text(game.score(p) + " נק'", 16, TEXT, black));
                 col.addView(r, matchWrap(0, 0, 0, dp(8)));
@@ -471,7 +571,7 @@ public class MainActivity extends Activity {
             num.setBackground(rounded(GOLD, 8, 0, 0));
             hdr.addView(num, new LinearLayout.LayoutParams(dp(26), dp(26)));
             TextView qtext = text(qq.text, 15, TEXT, medium);
-            qtext.setPadding(dp(10), 0, 0, 0);
+            qtext.setPaddingRelative(dp(10), 0, 0, 0);
             hdr.addView(qtext, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             c.addView(hdr);
 
@@ -494,7 +594,8 @@ public class MainActivity extends Activity {
                 dd.setColor(game.players.length > 1 ? PLAYER_COLORS[p] : MUTED);
                 dot.setBackground(dd);
                 LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(8), dp(8));
-                dl.setMargins(dp(2), 0, dp(8), 0);
+                dl.setMarginStart(dp(2));
+                dl.setMarginEnd(dp(8));
                 pr.addView(dot, dl);
                 pr.addView(text(who + ": " + ans, 13, MUTED, medium), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 pr.addView(text(ok ? "✓" : "✗", 15, ok ? GOOD : BAD, black));
@@ -534,23 +635,36 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** Podium for the top three: second, first, third (first in the middle, tallest). */
+    /** Competition ranking: players with equal scores share a place (1, 1, 3...). */
+    private int place(int player) {
+        int higher = 0;
+        for (int p = 0; p < game.players.length; p++) if (game.score(p) > game.score(player)) higher++;
+        return higher + 1;
+    }
+
+    /**
+     * Podium for the top three slots: second, first, third (first in the middle).
+     * Block height and color follow the player's place, so tied players stand at the same height.
+     */
     private View podium(List<Integer> order) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.BOTTOM);
-        int[] rankOrder = order.size() >= 3 ? new int[]{1, 0, 2} : (order.size() == 2 ? new int[]{1, 0} : new int[]{0});
-        int[] heights = {118, 84, 60};
-        for (int rank : rankOrder) {
-            int p = order.get(rank);
+        int[] slotOrder = order.size() >= 3 ? new int[]{1, 0, 2} : (order.size() == 2 ? new int[]{1, 0} : new int[]{0});
+        for (int slot : slotOrder) {
+            int p = order.get(slot);
+            int pl = place(p);
+            boolean first = pl == 1;
+            int height = pl == 1 ? 118 : (pl == 2 ? 84 : 60);
             int pc = PLAYER_COLORS[p];
             LinearLayout colm = new LinearLayout(this);
             colm.setOrientation(LinearLayout.VERTICAL);
             colm.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
 
-            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(rank == 0 ? 56 : 46), dp(rank == 0 ? 56 : 46));
+            int size = first ? 56 : 46;
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(dp(size), dp(size));
             al.gravity = Gravity.CENTER_HORIZONTAL;
-            colm.addView(avatar(initial(game.players[p]), pc, rank == 0 ? 56 : 46, rank == 0 ? 24 : 20), al);
+            colm.addView(avatar(initial(game.players[p]), pc, size, first ? 24 : 20), al);
             TextView nm = text(game.players[p], 14, TEXT, black);
             nm.setGravity(Gravity.CENTER);
             nm.setSingleLine(true);
@@ -559,14 +673,14 @@ public class MainActivity extends Activity {
             sc.setGravity(Gravity.CENTER);
             colm.addView(sc, matchWrap(0, 0, 0, dp(6)));
 
-            TextView block = text(String.valueOf(rank + 1), rank == 0 ? 34 : 26, INK, black);
+            TextView block = text(String.valueOf(pl), first ? 34 : 26, INK, black);
             block.setGravity(Gravity.CENTER);
             GradientDrawable bd = new GradientDrawable();
-            bd.setColor(rank == 0 ? GOLD : pc);
+            bd.setColor(first ? GOLD : pc);
             float r = dp(14);
             bd.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
             block.setBackground(bd);
-            colm.addView(block, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(heights[rank])));
+            colm.addView(block, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(height)));
 
             LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             cl.setMargins(dp(4), 0, dp(4), 0);
@@ -788,7 +902,11 @@ public class MainActivity extends Activity {
     }
 
     private Drawable ripple(int color, int strokeColor, int radiusDp) {
-        GradientDrawable content = rounded(color, radiusDp, strokeColor, strokeColor == 0 ? 0 : 2);
+        return ripple(color, strokeColor, radiusDp, strokeColor == 0 ? 0 : 2);
+    }
+
+    private Drawable ripple(int color, int strokeColor, int radiusDp, int strokeDp) {
+        GradientDrawable content = rounded(color, radiusDp, strokeColor, strokeDp);
         return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), content, null);
     }
 
